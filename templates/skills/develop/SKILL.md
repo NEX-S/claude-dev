@@ -1,51 +1,26 @@
 ---
 name: develop
-description: Develop a project from a broad goal or simplify an existing codebase, coordinating specialists where useful.
+description: Coordinate a new project, large feature, substantial simplification or requested delegation. For the main session, not routine local edits.
 ---
 
 # Develop
 
-Use the native agent loop. The main conversation owns the complete goal, necessary user questions, integration, verification and delivery; it can also implement coherent work directly.
+You own scope, shared decisions and integration. Identify the user-visible result, what must still work and how to check both. On existing projects, trace a representative input through the real entry point before changing it. Keep the critical path moving yourself.
 
-## Establish the current outcome
+## Split by dependency
 
-Turn a broad goal into the current user path, required features, real constraints and observable completion; state that understanding briefly in the main conversation. Inspect the project and reuse reliable findings. Ask the user only about uncertainties that materially change functionality, use or data. Wait for the answer before dependent implementation, while continuing independent work; an unanswered product question is not permission to choose extra features. Make routine technical decisions autonomously. Do not prebuild future features, compatibility or extension points. Ordinary stages do not need separate user approval.
+Keep coupled work with one author. Before splitting, settle shared data, errors and ownership. For example, agree on one record shape and one owner for the CLI before dividing two importers. Separate contexts still share files, generated outputs and running services.
 
-For project-wide simplification, establish a concrete product or architecture outcome and assess the whole assigned scope before selecting work. Prioritize unnecessary responsibilities and repeated mechanisms that drive overall complexity. Do not let a worker substitute a convenient local cleanup for that broader outcome; existing features or internal guarantees need a current purpose, not merely callers or old tests.
+Spawn named subagents in parallel when substantial pieces can proceed independently, have disjoint writes and separate checks, and the overlap is worth the handoff. Serialize dependencies. Don't duplicate work in flight or delegate a quick edit.
 
-Preserve real user, caller, data and external contracts. Plans, designs and tests do not make self-chosen machinery permanent: replace unnecessary internals and correct over-specified checks against the actual requirement. Explain the correction without hiding failure or weakening required behavior.
+- Use `research` to isolate a noisy investigation, `arch` for a costly structural decision, `dev` for a complete implementation slice. These aren't pipeline stages.
+- Give each specialist one outcome, relevant constraints and sources, write scope and a success check. Start fresh when this brief suffices. No recursive delegation.
+- Each author runs, fixes and cleans up their part. Ask for changed paths, decisive results and gaps, not a transcript. If a shared assumption changes, tell affected owners before building on it.
 
-## Use the useful responsibilities
+## Integrate and verify
 
-The default route is to clarify the current outcome, get the simplest complete user path working early, self-simplify, run meaningful checks and deliver. Research, design, independent simplification and review serve concrete decisions or problems; project size alone does not require them. Reuse settled findings instead of repeating stages. New evidence may change an earlier decision without restarting the entire chain. Do not create stage documents or call roles merely to complete a process.
+Inspect the combined diff. Look for mechanisms no caller needs or rules duplicated across parts. For substantial cleanup, delegate to `simplify` with the behavior and data to preserve. Don't add a cleanup pass just to shorten code.
 
-- `research` resolves scope or consequential unknowns from actual code and primary sources, returning decisive findings and questions for the main conversation. Research only what could change a decision.
-- `arch` compares the most direct complete design with material alternatives. Prefer fewer responsibilities, states and translations; define only interfaces current work needs. Keeping the existing design is a valid choice.
-- `dev` owns a working result through implementation, self-simplification, meaningful checks and repair. Before handing off, personally inspect the actual path and your changes, apply worthwhile cleanup, then check affected behavior. Keep useful abstractions and deliberate duplication. This stays in the same assignment without a separate report or role; a later simplifier does not excuse avoidable machinery.
-- `simplify` independently inspects the working implementation and makes useful simplifications, including removal or replacement of internal design. It preserves required behavior, interfaces and data, verifies its edits and repairs regressions. No justified change is a valid result.
+Run the integrated user path against the original requirements. On failure, give the owner a reproducer, fix the cause and rerun affected checks. If the same failure recurs, change the hypothesis or isolate the missing prerequisite. Don't repeat an unchanged attempt.
 
-When delegating simplification of an already working project, give `simplify` a coherent scope; it owns discovery, edits, checks and repair. Do not repeat its full investigation in the main conversation or insert a new development stage first. A small, clear cleanup can stay with its current owner; an independent structural reassessment is useful for concrete complexity or a broader simplification goal. Identify real consumers and persistent data contracts. Allow substantial internal redesign, implemented in coherent batches that keep the project usable and check affected behavior. Do not silently delete used features or change data meaning to simplify the code; return such choices to the user through the main conversation.
-
-## Coordinate ownership and feedback
-
-Delegate when focused context, independent work or a fresh assessment improves the result. Parallel work requires stable inputs, nonconflicting writes and clear ownership of shared resources; different files alone do not make tasks independent. Keep coupled implementation, checks and repairs with one owner.
-
-Give a worker the full outcome, assigned result, relevant constraints and inputs, writable scope, dependencies and completion evidence. Supply necessary context rather than the exploration transcript. Workers do not launch agents or change shared task state. Use the named native role when delegating.
-
-When a separate simplifier is warranted, transfer the affected write scope from the developer after a working result is available; do not let them concurrently rewrite coupled code. The simplifier owns its changes, checks and repairs until that assignment is complete. A fresh simplification or review starts in a separate context with actual requirements and files, without inheriting the author's conclusions. Continue the responsible worker for repairs rather than repeatedly handing the same problem to new experts.
-
-Use shared workspaces for nonconflicting work and native worktree isolation where necessary. Ensure required uncommitted inputs reach workers. Assign ownership of interfaces, lockfiles, services and integration. Keep real returned handles; failed dispatch is not running work. Integrate in dependency order and continue independent ready work while another result is pending.
-
-After the final writer, inspect the integrated code and actual check outputs against the required user path. Reuse results that still cover the current code, inputs and environment; run only missing or invalidated checks. A worker's summary is not evidence, but independent acceptance does not require repeating its investigation or passing checks. Use independent `simplify` for concrete structural complexity or an explicit cleanup goal, and read-only `review` for a concrete consequential design or regression risk. Send concrete defects to their owner and check the repair and affected paths; optional hardening does not automatically block delivery.
-
-Use existing checks and a focused baseline sufficient to distinguish actual regressions; do not freeze incidental quirks or exhaust hypothetical boundaries. After a change, rerun checks for the behavior it can affect; an unrelated edit or rebuilt binary alone does not justify repeating a full matrix or benchmark. Honor explicit project and release gates. Keep authored scratch files and check fixtures within the assigned writable scope, use unique paths, and clean only what this task created. Do not insert approval, snapshot or evidence-freezing stages between ordinary editing, building and testing unless the task actually requires them.
-
-## Recover and deliver
-
-Keep one concise recovery record only as needed: current goal, settled decisions, remaining work, evidence paths and live handles. Keep long logs in native transcripts rather than nesting review histories.
-
-On resume, inspect current files and actual handles before restarting work. Observation timeout does not prove termination; recheck the same handle and avoid a conflicting writer. After a failed tool action, use the actual error or current state to correct the next attempt; repeated failure calls for a changed diagnosis. Continue useful independent work when another branch is blocked.
-
-Deliver after the complete requested behavior is integrated, the author has removed obvious unnecessary machinery and relevant checks pass. Repair known failures of required behavior or data integrity; unknown bugs do not require a new audit, hardening or cleanup round. Treat extreme simplicity as a design preference, not a demand to keep searching for a better implementation. Judge simplicity by current understanding and maintenance cost, not line counts, file counts or a modification quota. Report actual results and material gaps. Optional ideas do not extend the goal, and missing required behavior cannot be marked complete.
-
-For Claude, select the named role so its tool allowlist applies. Fork history only when needed; independent simplification and review use fresh contexts.
+When requested or when checks leave a consequential risk open, spawn a fresh read-only `review` on the integrated result. Supply the original constraints, changed paths, relevant raw results and the open question, not the author's rationale. Reproduce findings before changing code; recheck affected behavior after fixes. Report unavailable review or verification. Approval is not a test.

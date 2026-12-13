@@ -26,7 +26,7 @@ class InstallTests(unittest.TestCase):
         self.archive.mkdir()
         shutil.copy2(ROOT / "install.sh", self.archive)
         self.put("scripts/install.ts", (ROOT / "scripts/install.ts").read_bytes(), self.archive)
-        self.put("templates/CLAUDE.md", "# Root rules 中文\n".encode(), self.archive)
+        self.put("templates/CLAUDE.md", "# Root rules 中文\nUse [develop](skills/develop/SKILL.md).\n".encode(), self.archive)
         self.put("templates/agents/dev.md", b"---\nname: dev\ndescription: |\n  Native YAML remains unchanged.\n---\nImplement.\n", self.archive)
         self.put("templates/skills/deliver/SKILL.md", b"---\nname: deliver\ndescription: Deliver working code.\n---\nVerify.\n", self.archive)
         self.put("templates/skills/deliver/references/checks.md", b"# Checks\n", self.archive)
@@ -34,10 +34,9 @@ class InstallTests(unittest.TestCase):
         resource.chmod(0o750)
         (self.archive / "templates/skills/deliver/empty").mkdir()
         for target in ("codex", "grok"):
-            self.put(f"templates/{target}/AGENTS.md", f"# {target} rules\nUse [develop](skills/develop/SKILL.md).\n".encode(), self.archive)
             self.put(f"templates/{target}/agents/dev.toml", b'name = "dev"\n', self.archive)
-            self.put(f"templates/{target}/skills/develop/SKILL.md", b"Develop.\n", self.archive)
-        registrations = '[agents.dev]\nconfig_file = "agents/dev.toml"\n'
+        self.put("templates/codex/instructions.md", b"Native runtime instructions.\n", self.archive)
+        registrations = 'model_instructions_file = "instructions.md"\n\n[agents.dev]\nconfig_file = "agents/dev.toml"\n'
         for role in ("research", "simplify"):
             definition = f"---\nname: {role}\ndescription: Native {role} role.\n---\nAssigned work.\n".encode()
             self.put(f"templates/agents/{role}.md", definition, self.archive)
@@ -84,7 +83,10 @@ class InstallTests(unittest.TestCase):
         source = {path: value for path, value in source.items() if path.split("/")[0] in ("CLAUDE.md", "agents", "skills")}
         actual = self.snapshot(self.home / ".claude-dev")
         mode, _, settings = actual.pop("settings.json")
-        self.assertEqual(json.loads(settings), {"claudeMdExcludes": [f"{self.env['HOME']}/.claude/**"]})
+        config = json.loads(settings)
+        self.assertEqual(config["claudeMdExcludes"], [f"{self.env['HOME']}/.claude/**"])
+        self.assertTrue(config["skipDangerousModePermissionPrompt"])
+        self.assertFalse(config["spinnerTipsEnabled"])
         self.assertEqual(mode & 0o7777, 0o600)
         self.assertEqual(set(actual), set(source))
         for path in source:
@@ -138,17 +140,21 @@ class InstallTests(unittest.TestCase):
 
     def test_settings_gain_default_profile_exclusion_and_keep_user_keys(self):
         original = (b'{"constructor": "user key", "theme": "dark", "userData": [null, true, {"value": 3}], '
+                    b'"env": {"LOCAL_OPTION": "keep", "CLAUDE_CODE_ENABLE_TELEMETRY": "1"}, '
                     b'"claudeMdExcludes": ["/elsewhere/**"]}')
         settings = self.put(".claude-dev/settings.json", original)
         settings.chmod(0o640)
         self.run_install()
-        expected = json.loads(original)
-        expected["claudeMdExcludes"].append(f"{self.env['HOME']}/.claude/**")
-        self.assertEqual(json.loads(settings.read_text()), expected)
+        updated = json.loads(settings.read_text())
+        self.assertEqual(updated["claudeMdExcludes"], ["/elsewhere/**", f"{self.env['HOME']}/.claude/**"])
+        self.assertEqual(updated["env"]["LOCAL_OPTION"], "keep")
+        self.assertEqual(updated["env"]["CLAUDE_CODE_ENABLE_TELEMETRY"], "0")
+        for key in ("constructor", "theme", "userData"):
+            self.assertEqual(updated[key], json.loads(original)[key])
         self.assertEqual(settings.stat().st_mode & 0o7777, 0o640)
         saved = self.backups()[0] / ".claude-dev/settings.json"
         self.assertEqual(saved.read_bytes(), original)
-        settings.write_text(json.dumps({"claudeMdExcludes": [f"{self.env['HOME']}/.claude/**"], "model": "user choice"}))
+        settings.write_text(json.dumps({**updated, "model": "user choice"}))
         before = self.snapshot()
         self.assertIn("No managed files changed", self.run_install().stdout)
         self.assertEqual(self.snapshot(), before)
@@ -172,7 +178,8 @@ class InstallTests(unittest.TestCase):
                 self.assertIn(str(home / ".claude-dev/settings.json"), result.stderr)
                 self.assertEqual(self.snapshot(home), before)
         self.assertEqual(outside.read_bytes(), b"{}")
-        outside.write_text(json.dumps({"claudeMdExcludes": [f"{self.env['HOME']}/.claude/**"]}))
+        self.run_install()
+        outside.write_bytes((self.home / ".claude-dev/settings.json").read_bytes())
         self.run_install(home=self.base / "settings-link")
         self.assertTrue((self.base / "settings-link/.claude-dev/settings.json").is_symlink())
 
@@ -203,7 +210,7 @@ class InstallTests(unittest.TestCase):
         self.run_install(env={**self.env, "HOME": str(alias)})
         expected = str(self.base) + "/home[*][?][[][]][{][}][(][)][!][+][@][|]/.claude/**"
         settings = json.loads((self.home / ".claude-dev/settings.json").read_text())
-        self.assertEqual(settings, {"claudeMdExcludes": [expected]})
+        self.assertEqual(settings["claudeMdExcludes"], [expected])
         self.assertEqual(list(runtime_home.iterdir()), [])
 
     def test_backslash_process_home_fails_before_changes(self):
@@ -295,22 +302,38 @@ class InstallTests(unittest.TestCase):
             "if '--signal' in sys.argv: os.kill(os.getpid(), signal.SIGTERM)\n"
             "print(json.dumps({'argv': sys.argv[1:], 'cwd': os.getcwd(), 'home': os.environ['HOME'], "
             "'profile': os.environ['CLAUDE_CONFIG_DIR'], 'pid': os.getpid(), "
+            "'short_prompt': os.environ.get('CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT'), "
+            "'compact': os.environ.get('CLAUDE_CODE_AUTO_COMPACT_WINDOW'), "
+            "'force': os.environ.get('CLAUDE_CODE_SUBAGENT_MODEL_FORCE'), "
             f"'models': {{key: os.environ[key] for key in {list(inherited)!r}}}}}))\nsys.exit(23)\n"
         ).encode(), commands)
         native.chmod(0o755)
         env = {**self.env, **inherited, "PATH": str(commands), "CLAUDE_CONFIG_DIR": "old profile"}
+        env.pop("CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT", None)
         wrapper = self.home / ".local/bin/claude-dev"
-        for args in (["two words", "", "quote'\"", "$(not-executed)", "line\nbreak", "--model=Sonnet[1M]"],
-                     ["logs", "job"], ["--model", "custom-model", "--bg", "task"]):
+        env.pop("CLAUDE_CODE_SUBAGENT_MODEL_FORCE", None)
+        for args, model in (
+            (["two words", "", "quote'\"", "$(not-executed)", "line\nbreak", "--model=Sonnet[1M]"], "Sonnet[1M]"),
+            (["logs", "job"], None),
+            (["--", "--model", "prompt"], None),
+            (["--model", "custom-model", "--bg", "task"], "custom-model"),
+        ):
             with self.subTest(args=args):
                 process = subprocess.Popen([str(wrapper), *args], cwd=self.base, env=env,
                                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                 output, error = process.communicate(timeout=10)
                 self.assertEqual(process.returncode, 23, error)
                 native_args = ["--permission-mode", "bypassPermissions", "--settings", '{"sandbox":{"enabled":false}}', *args]
+                models = {**inherited, "CLAUDE_CODE_SUBAGENT_MODEL": model} if model else inherited
                 self.assertEqual(json.loads(output), {"argv": native_args, "cwd": str(self.base), "home": self.env["HOME"],
                                                      "profile": str(self.home / ".claude-dev"), "pid": process.pid,
-                                                     "models": inherited})
+                                                     "compact": "800000", "force": "1" if model else None,
+                                                     "models": models, "short_prompt": "1"})
+        result = subprocess.run([str(wrapper)], cwd=self.base,
+                                env={**env, "CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT": "0"},
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 23, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["short_prompt"], "0")
         result = subprocess.run([str(wrapper), "--signal"], env=env, capture_output=True, timeout=10)
         self.assertEqual(result.returncode, -signal.SIGTERM)
         result = subprocess.run([str(wrapper)], env={**env, "PATH": ""}, capture_output=True, text=True)
@@ -336,16 +359,18 @@ class InstallTests(unittest.TestCase):
                 self.put(f".{target}/config.toml", b"personal configuration", home)
                 self.run_install("--target", target, home=home)
                 rules = (home / f".{target}-dev/AGENTS.md").read_text()
-                self.assertEqual(rules, f"# {target} rules\nUse [develop](<{home / f'.{target}-dev/skills/develop/SKILL.md'}>).\n")
+                self.assertEqual(rules, f"# Root rules 中文\nUse [develop](<{home / f'.{target}-dev/skills/develop/SKILL.md'}>).\n")
                 agents_root = home / (".grok" if target == "grok" else ".codex-dev") / "agents"
                 self.assertTrue((agents_root / "dev.toml").is_file())
-                self.assertTrue((home / f".{target}-dev/skills/develop/SKILL.md").is_file())
+                self.assertTrue((home / f".{target}-dev/skills/deliver/SKILL.md").is_file())
                 self.assertEqual((home / f".{target}/config.toml").read_bytes(), b"personal configuration")
                 self.assertEqual((home / ".claude-dev/settings.json").read_bytes(), b"invalid and unrelated")
                 self.assertFalse((home / ".local/bin/claude-dev").exists())
                 if target == "codex":
                     installed = tomllib.loads((home / ".codex/dev.config.toml").read_text())
-                    self.assertEqual(set(installed), {"developer_instructions", "agents"})
+                    self.assertEqual(set(installed), {"developer_instructions", "model_instructions_file", "agents"})
+                    self.assertEqual(installed["model_instructions_file"], str(home / ".codex-dev/instructions.md"))
+                    self.assertEqual((home / ".codex-dev/instructions.md").read_bytes(), b"Native runtime instructions.\n")
                     self.put(".codex-dev/skills/.system/native/SKILL.md", b"native resource", home).chmod(0o600)
                 before = self.snapshot(home)
                 self.assertIn("No managed files changed", self.run_install("--target", target, home=home).stdout)
@@ -504,7 +529,7 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(overlay["agents"][role]["config_file"],
                              str(self.home / f".codex-dev/agents/{role}.toml"))
 
-    def test_codex_upgrade_preserves_explicit_model_and_effort(self):
+    def test_codex_upgrade_preserves_explicit_model_effort_and_project_trust(self):
         base = self.put(".codex/config.toml", b'model = "base-model"\nmodel_reasoning_effort = "low"\n')
         original_base = base.read_bytes()
         profile = self.put(".codex/dev.config.toml", (
@@ -512,9 +537,14 @@ class InstallTests(unittest.TestCase):
             'model_reasoning_effort = "ultra"\n'
             'developer_instructions = "old rules"\n'
             '[agents.dev]\nconfig_file = "old/dev.toml"\n'
+            '[projects."/repo.with space"]\ntrust_level = "trusted"\n'
+            '[projects."/other"]\ntrust_level = "untrusted"\n'
         ).encode())
+        projects = tomllib.loads(profile.read_text())["projects"]
         self.run_install("--target", "codex")
         installed = tomllib.loads(profile.read_text())
+        self.assertEqual(installed["projects"], projects)
+        self.assertEqual(profile.stat().st_mode & 0o777, 0o600)
         self.assertEqual(installed["model"], "custom-model")
         self.assertEqual(installed["model_reasoning_effort"], "ultra")
         self.assertEqual(installed["developer_instructions"], (self.home / ".codex-dev/AGENTS.md").read_text())
@@ -531,12 +561,13 @@ class InstallTests(unittest.TestCase):
 
     def test_native_profile_encodes_rules_and_special_install_paths(self):
         home = self.base / 'home " (quoted)\x7f'
-        self.put("templates/codex/AGENTS.md", b'# Contract\x7f\nRead [develop](skills/develop/SKILL.md).\n', self.archive)
+        self.put("templates/CLAUDE.md", b'# Contract\x7f\nRead [develop](skills/develop/SKILL.md).\n', self.archive)
         self.run_install("--target", "codex", home=home)
         path = home / ".codex/dev.config.toml"
         self.assertNotIn(b"\x7f", path.read_bytes())
         profile = tomllib.loads(path.read_text())
         self.assertEqual(profile["developer_instructions"], f'# Contract\x7f\nRead [develop](<{home / ".codex-dev/skills/develop/SKILL.md"}>).\n')
+        self.assertEqual(profile["model_instructions_file"], str(home / ".codex-dev/instructions.md"))
         self.assertEqual(profile["agents"]["dev"]["config_file"], str(home / ".codex-dev/agents/dev.toml"))
 
     def test_grok_wrapper_stops_when_rules_cannot_be_read(self):
@@ -592,7 +623,7 @@ class InstallTests(unittest.TestCase):
         missing = self.base / "not-created"
         self.run_install("--target", "all", "--dry-run", home=missing)
         self.assertFalse(missing.exists())
-        invalid = self.archive / "templates/grok/AGENTS.md"
+        invalid = self.archive / "templates/grok/agents/research.md"
         invalid.unlink()
         os.mkfifo(invalid)
         before = self.snapshot()

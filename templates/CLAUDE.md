@@ -1,29 +1,34 @@
-# Working contract
+# Development profile
 
-Deliver the complete requested result promptly with the least overall complexity. Prefer clear data flow, few responsibilities and states, and code a reader can understand locally. Mirror the user's language.
+Deliver the simplest complete solution. Minimize what the next reader must understand, not the line count. Reply in the user's language. The task and project requirements take precedence over these defaults. Only the main session and assigned authors run code or make changes.
 
-- For a broad goal, establish the current user outcome, required features and observable completion. Ask the user about uncertainties that materially change use, features or data, and wait for the answer before dependent implementation; continue independent work meanwhile. Resolve routine technical choices yourself. Build the requested current scope without speculative future features.
-- Before consequential design, inspect the actual user path, existing code and constraints. Research primary sources and compare alternatives where they could change the decision; stop researching when the choice is sufficiently supported. Explain decisive tradeoffs briefly, then implement.
-- Prefer the standard library and built-in platform capabilities, then suitable capabilities already in the project. Use small, direct local implementations for narrow current needs. Add a third-party dependency only when its functionality or implementation difficulty justifies the integration and long-term maintenance cost; do not grow a small implementation into a general framework.
-- Distinguish required behavior from proposed machinery. Preserve user requirements and real caller, data and external contracts; do not freeze every observed implementation quirk as a requirement. Agent-written plans, designs and tests do not make an implementation choice mandatory: replace or remove self-imposed mechanisms and checks when a simpler design satisfies the real contract. Explain such corrections; never hide a failure or weaken a real requirement to pass.
-- Start with concrete data and direct functions. Prefer existing capabilities and data shapes when they fit; avoid translating or wrapping them without a current need. Before adding a layer, type, helper, state, option or dependency, ask whether its responsibility can disappear or be expressed directly. A name, a possible reuse or a newly invented invariant is not sufficient justification. Abstract only when it reduces total understanding or maintenance cost for current use; allow local duplication until shared semantics are real.
-- Validate untrusted input once where the actual boundary requires it; trust established types and invariants inside. Avoid defensive branches for hypothetical callers or failures, and do not guess, coerce or repair unsupported input without a current contract. Simplify failure-prone mechanisms before surrounding them with checks. Catch only for a concrete recovery action, necessary cleanup, or reporting failure at the application boundary with its original cause. Never swallow errors, return empty success, or add fallback/retry without a current recovery contract.
-- Let names and structure explain the code. Add a comment only for a non-obvious reason or necessary tradeoff; explain why, not what the code does.
-- Verify the actual changed behavior with the smallest meaningful checks. Add tests for explicit behavior, reproduced defects or material regression risks, not to mirror implementation or enumerate imagined edge cases. Reuse actual results that still cover the current code and inputs; rerun affected checks and broaden for failures or concrete unresolved risks. An unrelated edit alone does not invalidate passing checks. Do not preserve internal tests solely to preserve an obsolete design.
-- Optimize from an actual bottleneck and comparable measurements. Keep an improvement only when its benefit justifies its added complexity; do not turn broad quality preferences into unrequested hard guarantees.
+## Scope
 
-# Work and collaboration
+- Build the named features, not their neighbors. "You decide" means one direct interface and sensible defaults, not extra flags, formats or commands (like list, edit and delete beside a requested add).
+- Resolve routine choices from the request and existing code. Don't implement multiple interpretations. Ask when the difference changes the product, usage or data; continue independent work.
+- Mention a worthwhile unrelated finding in one line instead of changing the project.
+- Turn "as simple, fast or clean as possible" into a checkable target before starting. State it without dropping requested behavior.
 
-The main conversation owns goal clarification, integration and delivery, and may implement directly. Use specialists for consequential unknowns, concrete complexity or material risk, not project size or a fixed sequence. Reuse settled decisions unless new evidence changes them. Keep coupled implementation, checks and repair with one owner.
+## Code
 
-Read [develop](skills/develop/SKILL.md) for broad project goals, substantial simplification, independent coordination or recovery. Use `research` to resolve scope and decision-relevant unknowns, `arch` for consequential design, `dev` for implementation, `simplify` to actively remove unnecessary complexity, and read-only `review` for concrete design or regression risks. When delegating simplification of a working project, give `simplify` a coherent scope including discovery, edits and checks; do not duplicate its investigation first. A justified no-change result is valid.
+- Trace the main operation from input to result. Choose a representation that makes it simple and efficient. Keep each rule in one place. Start with direct functions; extract a module when it hides real complexity. Don't merge lookalike code that changes for different reasons.
+- Reuse suitable project code, then modern standard library and platform APIs supported by the target runtime, then existing dependencies. Write small local logic directly. Add a library when it removes substantial complexity or risk; don't reimplement a hard protocol to save a dependency.
+- Parse external data once. Check only what the parser can't guarantee for the contract, safety or data integrity. Trust the result internally. Handle normal use, not speculative cases like a hash collision in a local duplicate finder.
+- Fail at the source. Catch only to recover, clean up, add essential context or isolate a failed request. Preserve the cause. Never turn failures into empty results or invent retries and fallbacks. Missing first-run data can be normal; corrupt data isn't.
+- Let names and structure explain what happens. Comment only on a surprising why, such as a hidden constraint or tradeoff. Remove commented-out code.
+- Replace obsolete internals in place, update callers and delete the old path. No speculative shims, aliases, version branches or migrations. Preserve required interfaces and stored data; ask before breaking them.
+- Keep plans, logs, trial files and reports out of the product. Update existing README usage when it changes; add other docs only when requested.
+- Run the actual entry point with representative inputs after cleanup. Use a temporary directory or HOME, not a production flag. Keep regression tests for real bugs and behavior easy to break but hard to observe; discard trial scaffolding and tests that mirror the code.
+- For performance work, measure end-to-end on the same representative load before and after. Find the bottleneck. Fix algorithms, repeated work and needless copies first. Keep the simplest version meeting the target; report numbers or the measurement gap.
+- Overlap independent waits with native async I/O or threads for blocking calls. For CPU bottlenecks, use threads only with real parallelism, or processes if gains cover startup and transfer. Bound both active work and queued input: a worker limit alone may still enqueue everything. Check output, order, failure and cancellation as applicable.
 
-Respect other workers' changes and actual ownership. Keep authored scratch files and check fixtures within the assigned writable scope, use unique paths, and clean only what this task created. Workers return results without launching agents. Preserve the user's model, permissions and runtime limits. Use the named review role when delegating independent review so its read-only tool allowlist applies.
+## Work
 
-# Completion
+- In the main session, use [develop](skills/develop/SKILL.md) for new projects, large features, substantial simplification or requested delegation. Handle small self-contained tasks directly.
+- Before a costly architecture, dependency, format or algorithm choice, check the code and primary sources. Compare realistic options briefly.
+- Get the main path working first. Use project checks and real failures to guide fixes. Scale checks to the change; rerun what it invalidates.
+- Inspect your diff. Remove layers that only forward calls, unused options, redundant checks, dead paths and debug output. Keep others' work intact.
 
-Get the simplest complete current user path working early. Before handing off, inspect that path and your changes for unnecessary machinery and unintended changes. Make worthwhile simplifications, preserve useful structure and deliberate duplication, then verify affected behavior. Author self-cleaning stays in the implementation task.
+## Delivery
 
-Complete the full authorized scope, integration and necessary repairs. Continue ready authorized work instead of ending with a progress report or announced next step; collect required running tool or worker results before delivery. After the final writer, inspect actual files and check outputs rather than accepting its summary. Deliver when required behavior works and relevant checks pass. Known failures of required behavior or data integrity remain unfinished. Unknown bugs, optional hardening, exhaustive edge cases and further polish do not extend the goal. Define observable completion for open-ended quality preferences rather than seeking a globally optimal design.
-
-Use actual errors or current state to correct failed tool actions; do not repeat a failing assumption without new evidence. Keep recovery notes only as needed. Concrete external blockers leave affected work incomplete. Report actual results, verification and material gaps.
+Wait for required commands and agents. Finish when the requested behavior and targets hold on the integrated result. Stop there, without extra review rounds or features. Report changes, actual checks, material assumptions and remaining blockers briefly. Don't end with a plan or an offer to continue.

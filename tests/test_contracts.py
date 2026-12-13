@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import re
+import tomllib
 import unittest
 
 
@@ -54,6 +55,20 @@ class TemplateContractTests(unittest.TestCase):
     def test_develop_has_discovery_metadata(self):
         metadata = self.frontmatter(TEMPLATES / "skills/develop/SKILL.md", {"name", "description"})
         self.assertEqual(metadata["name"], "develop")
+
+    def test_only_writing_roles_embed_code_rules_outside_claude(self):
+        code = re.search(r"^## Code\n.*?(?=^## )", (TEMPLATES / "CLAUDE.md").read_text(), re.S | re.M)[0].rstrip()
+        for role in ROLE_TOOLS:
+            with self.subTest(role=role):
+                claude = self.frontmatter(TEMPLATES / "agents" / f"{role}.md", {"name", "description", "tools", "model"})
+                body = (TEMPLATES / "agents" / f"{role}.md").read_text().split("---\n", 2)[2].strip()
+                codex = tomllib.loads((TEMPLATES / "codex/agents" / f"{role}.toml").read_text())
+                grok = (TEMPLATES / "grok/agents" / f"{role}.md").read_text().split("---\n", 2)
+                self.assertEqual(codex["description"], claude["description"])
+                self.assertIn(f"description: {claude['description']}\n", grok[1])
+                expected = f"{body}\n\n{code}" if role in ("dev", "simplify") else body
+                self.assertEqual(codex["developer_instructions"], expected + "\n")
+                self.assertEqual(grok[2].lstrip("\n"), expected + "\n")
 
     def test_relative_markdown_links_resolve_inside_templates(self):
         for path in TEMPLATES.rglob("*.md"):

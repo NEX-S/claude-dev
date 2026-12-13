@@ -210,7 +210,7 @@ class NativeCliTests(unittest.TestCase):
             XDG_CACHE_HOME=str(self.home / ".cache"), XDG_STATE_HOME=str(self.home / ".state"),
             CLAUDE_CONFIG_DIR=str(normal), ANTHROPIC_API_KEY="local-probe-key",
             ANTHROPIC_BASE_URL=f"http://127.0.0.1:{self.server.server_port}",
-            CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", NO_PROXY="127.0.0.1,localhost",
+            NO_PROXY="127.0.0.1,localhost",
         )
         result = subprocess.run(
             [str(ROOT / "install.sh"), "--home", str(self.install_home)], env=self.env,
@@ -230,8 +230,9 @@ class NativeCliTests(unittest.TestCase):
         self.server.delegate = delegate
         arguments = [command, "-p", "probe", "--output-format", "stream-json", "--verbose",
                      "--model", "claude-sonnet-4-6", "--max-turns", "4", "--strict-mcp-config", *extra]
+        env = self.env if command == self.wrapper else {**self.env, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
         process = subprocess.Popen(
-            arguments, cwd=self.project, env=self.env, stdin=subprocess.DEVNULL,
+            arguments, cwd=self.project, env=env, stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
         )
         try:
@@ -275,6 +276,8 @@ class NativeCliTests(unittest.TestCase):
                     if body in "\n".join(strings(request.get("system", [])))]
         self.assertTrue(requests, f"No request loaded the actual {role} role body")
         for request in requests:
+            self.assertIn((ROOT / "templates/CLAUDE.md").read_text().strip(),
+                          "\n".join(strings(request)))
             actual = {tool["name"] for tool in request.get("tools", [])}
             self.assertTrue(tools <= actual, f"Missing {role} tools: {tools - actual}")
             self.assertTrue(actual <= tools | optional_tools,
@@ -306,6 +309,14 @@ class NativeCliTests(unittest.TestCase):
     def test_default_agents_fallback_isolation_preserves_project_instructions(self):
         self.assert_instruction_isolation("AGENTS.md")
 
+    def test_develop_is_loaded_on_demand(self):
+        self.server.tool_call = {"name": "Skill", "input": {"skill": "develop"}}
+        self.run_cli(self.wrapper)
+        skill = ROOT / "templates/skills/develop/SKILL.md"
+        body = skill.read_text().split("---", 2)[2].strip()
+        self.assertNotIn(body, "\n".join(strings(self.server.requests[0])))
+        self.assertIn(body, "\n".join(strings(self.server.requests[1:])))
+
     def test_direct_review_has_only_read_tools(self):
         self.run_cli(self.wrapper, "--agent", "review")
         self.assert_role_toolset("review", READ_TOOLS)
@@ -336,12 +347,15 @@ class NativeCliTests(unittest.TestCase):
         settings.write_text(json.dumps({**original, "permissions": {"defaultMode": "acceptEdits"},
                                        "sandbox": {"enabled": True, "autoAllowBashIfSandboxed": False,
                                                    "filesystem": {"denyWrite": [str(destination)]}}}))
+        self.env["CLAUDE_CODE_ENABLE_TELEMETRY"] = "1"
         self.server.tool_call = {"name": "Bash", "input": {
-            "command": f"printf 'probe ok' > {shlex.quote(str(destination))}",
+            "command": ('printf "%s %s %s" "$CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" '
+                        '"$CLAUDE_CODE_ENABLE_TELEMETRY" "$CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL" '
+                        f'> {shlex.quote(str(destination))}'),
             "description": "Write the disposable permissions probe outside the project",
         }}
         self.run_cli(self.wrapper)
-        self.assertEqual(destination.read_text(), "probe ok")
+        self.assertEqual(destination.read_text(), "1 0 1")
         results = [item for request in self.server.requests for message in request.get("messages", [])
                    if isinstance(message.get("content"), list) for item in message["content"]
                    if item.get("type") == "tool_result" and item.get("tool_use_id") == CALL_ID]
@@ -349,10 +363,13 @@ class NativeCliTests(unittest.TestCase):
         self.assertTrue(all(not item.get("is_error") for item in results), results)
 
     def test_named_review_subagent_has_only_read_tools(self):
+        role = self.install_home / ".claude-dev/agents/review.md"
+        role.write_text(role.read_text().replace("model: inherit", "model: haiku"))
         self.run_cli(self.wrapper, delegate=True)
         self.assertIn("Agent", {tool["name"] for tool in self.server.requests[0].get("tools", [])})
         self.assertGreaterEqual(len(self.server.requests), 3, "Expected main, review worker, resumed main requests")
         self.assert_role_toolset("review", READ_TOOLS)
+        self.assertEqual({request["model"] for request in self.server.requests}, {"claude-sonnet-4-6"})
         results = []
         for request in self.server.requests:
             for message in request.get("messages", []):

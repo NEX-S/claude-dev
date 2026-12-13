@@ -114,9 +114,10 @@ async function install(home: string, target: string, cleanLegacy: boolean, dryRu
     if (!fs.lstatSync(templates).isDirectory()) throw new Error(`source must be a directory: ${templates}`);
     const profile = join(home, `.${client}-dev`);
     const names = client === "claude" ? ["CLAUDE.md", "agents", "skills"]
-      : client === "codex" ? ["AGENTS.md", "config.toml", "agents", "skills"] : ["AGENTS.md", "agents", "skills"];
+      : client === "codex" ? ["AGENTS.md", "instructions.md", "config.toml", "agents", "skills"] : ["AGENTS.md", "agents", "skills"];
     for (const name of names) {
-      const source = join(templates, name);
+      const source = name === "AGENTS.md" ? join(ROOT, "templates/CLAUDE.md")
+        : name === "skills" ? join(ROOT, "templates/skills") : join(templates, name);
       const resource = readResource(source);
       if (Buffer.isBuffer(resource.data) !== name.includes(".")) throw new Error(`unexpected source type: ${source}`);
       if (name === "AGENTS.md") {
@@ -131,18 +132,26 @@ async function install(home: string, target: string, cleanLegacy: boolean, dryRu
           if (typeof value === "string") choices += `${key} = ${tomlString(value)}\n`;
         }
         const rules = artifacts.get(join(profile, "AGENTS.md"))!.data.toString();
-        const skeleton = resource.data.toString().replace(/^config_file\s*=\s*"([^"\r\n]+)"[ \t]*$/gm,
-          (_line, path) => `config_file = ${tomlString(join(profile, path))}`);
-        const data = Buffer.from(`${choices}developer_instructions = ${tomlString(rules)}\n\n${skeleton}`);
+        const skeleton = resource.data.toString().replace(/^(config_file|model_instructions_file)\s*=\s*"([^"\r\n]+)"[ \t]*$/gm,
+          (_line, key, path) => `${key} = ${tomlString(join(profile, path))}`);
+        // Codex records project trust in the active profile, not just the base config.
+        let projects = "";
+        for (const [path, project] of Object.entries(existing?.projects ?? {})) {
+          if (typeof project?.trust_level === "string") {
+            projects += `\n[projects.${tomlString(path)}]\ntrust_level = ${tomlString(project.trust_level)}\n`;
+          }
+        }
+        const data = Buffer.from(`${choices}developer_instructions = ${tomlString(rules)}\n\n${skeleton}${projects}`);
         const parsed = Bun.TOML.parse(data.toString());
         if (!parsed.agents || typeof parsed.agents !== "object" || Array.isArray(parsed.agents)) throw new Error(`expected agent registrations: ${source}`);
         for (const [agent, registration] of Object.entries(parsed.agents)) {
+          if (agent === "max_concurrent_threads_per_session") continue;
           if (!registration || typeof registration !== "object" || !("config_file" in registration)
               || registration.config_file !== join(profile, "agents", `${agent}.toml`)) {
             throw new Error(`expected native agent config_file path: ${source}`);
           }
         }
-        artifacts.set(destination, { mode: resource.mode, data });
+        artifacts.set(destination, { mode: 0o600, data });
       } else if (client === "codex" && name === "skills") {
         for (const [child, skill] of resource.data as Map<string, Resource>) {
           if (child === ".system") throw new Error(`native system skills cannot be managed: ${source}`);
@@ -156,7 +165,25 @@ async function install(home: string, target: string, cleanLegacy: boolean, dryRu
       } else artifacts.set(join(profile, name), resource);
     }
     const wrapper = client === "claude"
-      ? `#!/bin/sh\nexport CLAUDE_CONFIG_DIR='${profile.replaceAll("'", "'\"'\"'")}'\nexec claude --permission-mode bypassPermissions --settings '{"sandbox":{"enabled":false}}' "$@"\n`
+      ? `#!/bin/sh
+export CLAUDE_CONFIG_DIR='${profile.replaceAll("'", "'\"'\"'")}'
+export CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT="\${CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT:-1}"
+export CLAUDE_CODE_AUTO_COMPACT_WINDOW=800000
+model=
+previous=
+for arg do
+  case "$arg" in
+    --) break ;;
+    --model=*) model=\${arg#--model=} ;;
+    *) if [ "$previous" = --model ]; then model=$arg; fi ;;
+  esac
+  previous=$arg
+done
+if [ -n "$model" ]; then
+  export CLAUDE_CODE_SUBAGENT_MODEL="$model" CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1
+fi
+exec claude --permission-mode bypassPermissions --settings '{"sandbox":{"enabled":false}}' "$@"
+`
       : client === "codex" ? '#!/bin/sh\nexec codex --profile dev --dangerously-bypass-approvals-and-sandbox "$@"\n'
       : `#!/bin/sh\nset -eu\nrules=$(cat '${join(profile, "AGENTS.md").replaceAll("'", "'\"'\"'")}')\nexec grok --rules "$rules" --permission-mode bypassPermissions --sandbox off "$@"\n`;
     artifacts.set(join(home, `.local/bin/${client}-dev`), {
@@ -177,13 +204,30 @@ async function install(home: string, target: string, cleanLegacy: boolean, dryRu
     if (!Array.isArray(excludes) || !excludes.every(value => typeof value === "string")) {
       throw new Error(`expected claudeMdExcludes to be a string array: ${path}`);
     }
-    if (!excludes.includes(defaultProfile)) {
+    const env = "env" in settings ? settings.env : {};
+    if (!env || typeof env !== "object" || Array.isArray(env)) throw new Error(`expected env to be an object: ${path}`);
+    const updated = {
+      ...settings,
+      claudeMdExcludes: excludes.includes(defaultProfile) ? excludes : [...excludes, defaultProfile],
+      // Background sessions only honor bypass acceptance in user or managed settings.
+      skipDangerousModePermissionPrompt: true,
+      spinnerTipsEnabled: false,
+      env: {
+        ...env,
+        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+        CLAUDE_CODE_ENABLE_TELEMETRY: "0",
+        CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL: "1",
+        CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false",
+        CLAUDE_CODE_DISABLE_AGENT_PROGRESS_SUMMARIES: "1",
+      },
+    };
+    if (!isDeepStrictEqual(settings, updated)) {
       if (previous && !previous.status.isFile()) {
-        throw new Error(`refusing to replace non-regular ${path}; add ${JSON.stringify(defaultProfile)} to its claudeMdExcludes`);
+        throw new Error(`refusing to replace non-regular ${path}`);
       }
       artifacts.set(path, {
         mode: previous ? previous.status.mode & 0o7777 : 0o600,
-        data: Buffer.from(`${JSON.stringify({ ...settings, claudeMdExcludes: [...excludes, defaultProfile] }, null, 2)}\n`),
+        data: Buffer.from(`${JSON.stringify(updated, null, 2)}\n`),
       });
     }
   }
