@@ -529,13 +529,14 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(overlay["agents"][role]["config_file"],
                              str(self.home / f".codex-dev/agents/{role}.toml"))
 
-    def test_codex_upgrade_preserves_explicit_model_effort_and_project_trust(self):
+    def test_codex_upgrade_preserves_model_effort_layout_and_project_trust(self):
         base = self.put(".codex/config.toml", b'model = "base-model"\nmodel_reasoning_effort = "low"\n')
         original_base = base.read_bytes()
         profile = self.put(".codex/dev.config.toml", (
             'model = "custom-model"\n'
             'model_reasoning_effort = "ultra"\n'
             'developer_instructions = "old rules"\n'
+            'tui.sidebar_width_percent = 23\n'
             '[agents.dev]\nconfig_file = "old/dev.toml"\n'
             '[projects."/repo.with space"]\ntrust_level = "trusted"\n'
             '[projects."/other"]\ntrust_level = "untrusted"\n'
@@ -547,6 +548,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(profile.stat().st_mode & 0o777, 0o600)
         self.assertEqual(installed["model"], "custom-model")
         self.assertEqual(installed["model_reasoning_effort"], "ultra")
+        self.assertEqual(installed["tui"]["sidebar_width_percent"], 23)
         self.assertEqual(installed["developer_instructions"], (self.home / ".codex-dev/AGENTS.md").read_text())
         expected_agents = tomllib.loads((self.archive / "templates/codex/config.toml").read_text())["agents"]
         self.assertEqual(installed["agents"], {

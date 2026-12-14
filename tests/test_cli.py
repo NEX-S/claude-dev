@@ -48,7 +48,7 @@ class ModelHandler(http.server.BaseHTTPRequestHandler):
         if self.server.delegate and can_delegate and not completed:
             content = [{"type": "tool_use", "id": CALL_ID, "name": "Agent", "input": {
                 "subagent_type": "review", "description": "Probe the read-only reviewer",
-                "prompt": "Return probe ok using the configured review role.",
+                "prompt": "CHILD_JOB: Return probe ok using the configured review role.",
                 "run_in_background": False,
             }}]
             stop_reason = "tool_use"
@@ -228,7 +228,7 @@ class NativeCliTests(unittest.TestCase):
     def run_cli(self, command, *extra, delegate=False):
         self.server.requests.clear()
         self.server.delegate = delegate
-        arguments = [command, "-p", "probe", "--output-format", "stream-json", "--verbose",
+        arguments = [command, "-p", "PARENT_ONLY", "--output-format", "stream-json", "--verbose",
                      "--model", "claude-sonnet-4-6", "--max-turns", "4", "--strict-mcp-config", *extra]
         env = self.env if command == self.wrapper else {**self.env, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
         process = subprocess.Popen(
@@ -282,6 +282,7 @@ class NativeCliTests(unittest.TestCase):
             self.assertTrue(tools <= actual, f"Missing {role} tools: {tools - actual}")
             self.assertTrue(actual <= tools | optional_tools,
                             f"Unexpected {role} tools: {actual - tools - optional_tools}")
+        return requests
 
     def assert_instruction_isolation(self, filename):
         default_markers = {filename: "DEFAULT_ROOT_PROBE", "rules/probe.md": "DEFAULT_RULE_PROBE"}
@@ -362,13 +363,19 @@ class NativeCliTests(unittest.TestCase):
         self.assertTrue(results, "The shell tool result did not reach the local model")
         self.assertTrue(all(not item.get("is_error") for item in results), results)
 
-    def test_named_review_subagent_has_only_read_tools(self):
+    def test_named_review_gets_project_and_job_but_not_parent_history(self):
         role = self.install_home / ".claude-dev/agents/review.md"
         role.write_text(role.read_text().replace("model: inherit", "model: haiku"))
+        (self.project / "CLAUDE.md").write_text("PROJECT_RULE\n")
         self.run_cli(self.wrapper, delegate=True)
+        self.assertIn("PARENT_ONLY", "\n".join(strings(self.server.requests[0])))
         self.assertIn("Agent", {tool["name"] for tool in self.server.requests[0].get("tools", [])})
         self.assertGreaterEqual(len(self.server.requests), 3, "Expected main, review worker, resumed main requests")
-        self.assert_role_toolset("review", READ_TOOLS)
+        for request in self.assert_role_toolset("review", READ_TOOLS):
+            prompt = "\n".join(strings(request))
+            self.assertIn("CHILD_JOB", prompt)
+            self.assertIn("PROJECT_RULE", prompt)
+            self.assertNotIn("PARENT_ONLY", prompt)
         self.assertEqual({request["model"] for request in self.server.requests}, {"claude-sonnet-4-6"})
         results = []
         for request in self.server.requests:

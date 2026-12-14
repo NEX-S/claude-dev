@@ -224,7 +224,8 @@ class CodexProfileTests(unittest.TestCase):
             thread = threading.Thread(target=server.serve_forever)
             thread.start()
             try:
-                for role in ("dev", "review"):
+                code = (ROOT / "templates/CLAUDE.md").read_text().split("## Code\n", 1)[1].split("\n## ", 1)[0].strip()
+                for role in ("dev", "simplify", "review"):
                     with self.subTest(role=role):
                         prompts.clear()
                         child_seen.clear()
@@ -240,6 +241,7 @@ class CodexProfileTests(unittest.TestCase):
                         self.assertIn(expected["developer_instructions"].strip(), child)
                         self.assertIn("CHILD_JOB", child)
                         self.assertIn("PROJECT_RULE", child)
+                        self.assertEqual(child.count(code), 0 if role == "review" else 1)
                         self.assertNotIn("PARENT_ONLY", child)
                         self.assertNotIn(str(home / ".codex-dev/skills/develop/SKILL.md"), child)
             finally:

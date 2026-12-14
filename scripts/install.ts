@@ -131,6 +131,10 @@ async function install(home: string, target: string, cleanLegacy: boolean, dryRu
           const value = existing?.[key];
           if (typeof value === "string") choices += `${key} = ${tomlString(value)}\n`;
         }
+        const tui = existing?.tui;
+        if (tui && typeof tui === "object" && "sidebar_width_percent" in tui && typeof tui.sidebar_width_percent === "number") {
+          choices += `tui.sidebar_width_percent = ${tui.sidebar_width_percent}\n`;
+        }
         const rules = artifacts.get(join(profile, "AGENTS.md"))!.data.toString();
         const skeleton = resource.data.toString().replace(/^(config_file|model_instructions_file)\s*=\s*"([^"\r\n]+)"[ \t]*$/gm,
           (_line, key, path) => `${key} = ${tomlString(join(profile, path))}`);

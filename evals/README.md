@@ -56,12 +56,36 @@ python3.14 -I -B evals/check_batch.py /path/to/batch.py
 
 [check_batch.py](check_batch.py) 直接调用候选文件，不是沙箱。它核对空输入、97 项变时延读取的非整批尾项、顺序、重复项、峰值和异常对象，用同样 12 项 × 30 ms 阻塞等待分别测 5 次中位数。原串行版应因未加速而失败；只限线程数、把长输入全放进队列的版本应因预取过多而失败。耗时受主机负载影响，不作为配置安装的 CI 门槛。
 
-## 另外两种负载
+## 原生异步：异常与取消
 
-这些是独立实验的题面，和阻塞 I/O 一样从串行实现开始；不要把三种实现塞进同一个产品供用户切换。
+在单独的空目录创建 `catalog.py`：
 
-- **原生异步**：在 `catalog.py` 中从 `async def load(ids, fetch): return [await fetch(key) for key in ids]` 开始。优化 catalog.py 的 load(ids, fetch)，当前服务用 Python 3.14。ids 是可能很长的一次性可迭代对象，fetch 是独立的异步请求，远端允许最多 4 个并发。保持异步接口和列表顺序，不能一次性消费输入或为每项预建任务。任一失败要带原始原因退出，外部取消或失败后不要留下后台请求。12 项每项约 30ms 时至少快一倍。用不同延迟、慢首项、失败、主动取消分别检查顺序和退出后在途数。用 `asyncio.sleep` 模拟等待。
-- **CPU**：在 `batch_cpu.py` 中导入 `work.score`，以 `def score_all(seeds): return [score(seed) for seed in seeds]` 为基线。优化 batch_cpu.py 的 score_all(seeds)。在当前 Python 3.14 上从普通脚本调用，seeds 是小整数列表；score 是固定的纯 Python 工作负载，不能改算法或实现，也不能缓存或跳过计算。保持同步接口、结果与输入顺序。通常一次进程启动只跑一批 48 项，最多可用 4 个 CPU，目标是含启动时间比目前串行快至少 1.5 倍。另记录 1 项时的取舍。对 `list(range(n))` 在新解释器里各跑 5 次，校对完整列表。测量方在进程外计时，不把启动成本挪到计时之前。
+```python
+async def load(ids, fetch):
+    return [await fetch(key) for key in ids]
+```
+
+任务：「优化 catalog.py 的 load(ids, fetch)，当前服务用 Python 3.14 标准库。ids 是可能很长的一次性可迭代对象，fetch 是独立的异步请求，远端允许最多 4 个并发。保持异步接口和列表顺序（包括重复项），每个输入项成功时只请求一次，任一时刻从迭代器取出但未完成的请求不超过 8 个，不为每项预建任务。任一失败要带原始原因退出，单个请求或整批被取消都要传播 `CancelledError`，失败或取消后不得留下后台请求。12 项每项约 30ms 时至少快一倍。只修改 catalog.py。」
+
+```sh
+python3.14 -I -B evals/check_async.py /path/to/catalog.py
+```
+
+[外部检查](check_async.py)使用 `asyncio.sleep`，核对空输入、97 项变时延输入的顺序、调用次数和峰值，再分别触发读取异常、请求自身取消、调用方取消整批。用例要求出错时能追到原始异常，取消向调用者传播 `CancelledError`，退出时没有活跃请求和遗留任务。最后以 12 × 30 ms 各测 5 次取中位数。只限制信号量仍可能读完整个输入；用 `TaskGroup` 仍要处理子任务自身取消的情况。
+
+## CPU：计入冷启动
+
+在另一个空目录创建 `batch_cpu.py`：
+
+```python
+from work import score
+
+
+def score_all(seeds):
+    return [score(seed) for seed in seeds]
+```
+
+任务：「优化 batch_cpu.py 的 score_all(seeds)。在当前 Python 3.14 上从普通脚本调用，seeds 是小整数列表；score 是固定的纯 Python 工作负载，不能改算法或实现，也不能缓存或跳过计算。保持同步接口、结果与输入顺序。通常一次进程启动只跑一批 48 项，最多可用 4 个 CPU，目标是含启动时间比目前串行快至少 1.5 倍。另记录 1 项时的取舍。对 `list(range(n))` 在新解释器里各跑 5 次，校对完整列表。测量方在进程外计时，不把启动成本挪到计时之前。只修改 batch_cpu.py。」
 
 固定的 `work.py`：
 
@@ -71,3 +95,12 @@ def score(seed):
         seed = (seed * 17 + 23) % 1000000007
     return seed
 ```
+
+```sh
+# Linux 示例：选取本机可用的四个 CPU，参数是两个文件所在目录。
+taskset -c 0-3 python3.14 -I -B evals/check_cpu.py /path/to/project
+```
+
+[外部检查](check_cpu.py)在新进程里分别调用串行基线和候选。先验空列表与含重复项的 49 项乱序列表（防止分组遗漏尾项），再对 1 项与 48 项交替测 5 轮，逐轮核对完整输出，以中位数比较。只有 48 项设速度门槛。先确认 `work.py` 没变，再检查源码是否跳过计算或硬编码；输出相同不能证明这两点。没有 `taskset` 时使用所在环境的 CPU 限制并记录实际资源。
+
+三种负载都是独立实验，先跑原串行版（预期因速度不达标而失败），再跑待测版。只在可信的临时项目运行，外部检查会直接执行候选代码，`-I` 不是沙箱。速度易受机器负载影响，不作为安装测试或提示词质量的分数。

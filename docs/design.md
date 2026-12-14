@@ -24,11 +24,11 @@ Claude 通过原生 Skill 工具读取 develop；Codex 和 Grok 使用根规则�
 
 ## 角色与路线
 
-主会话跟踪入口、必须保留的行为和验收条件。占用大量上下文的调查可交给 `research`，结构选择确有分歧才用 `arch`。派工说明写一个结果、必要约束、可改的路径和验收方法。不要传整段推理或让作者继续派人。
+主会话跟踪入口、必须保留的行为和验收条件。占用大量上下文的调查可交给 `research`，结构选择确有分歧才用 `arch`。派工说明写一个结果、必要约束（含禁用行为）、可改的路径和验收方法。不要传整段推理或让作者继续派人。
 
-以[导入器](../evals/task.md)为例，主会话先确定解析器返回记录的形状、出错语义和文件归属。CSV 和 JSON 作者并行写各自的解析器，自测并清理；主会话维护唯一 CLI 和共同的业务校验。共享文件、生成产物、端口和数据库都可能冲突，无法隔离时串行。接口变化要通知受影响的人。
+以[导入器](../evals/task.md)为例，主会话先确定解析器返回记录的形状、出错语义和文件归属。CSV 和 JSON 作者并行写各自的解析器，自测并清理；主会话维护唯一 CLI 和共同的业务校验。共享文件、生成产物、端口和数据库都可能冲突，无法隔离时串行。接口变化要通知受影响的人，重验依赖它的调用方。
 
-主会话读合并结果，找跨模块重复，再跑真实入口。明显多余的机制由作者直接删；需要跨模块取舍时才单独交给 `simplify`。失败带复现输入回到负责人，修后重跑受影响路径。重要疑点或明确要求的评审交给新上下文 `review`，给原始约束、路径、实际输出，不附上作者的解释。报告了具体反例才改，改后复测，任务满足就停。
+主会话读合并结果，找跨模块重复，再跑真实入口。至少选一个能区分正确与错误实现的样例：例如有 4 个工作线程仍可能把 97 项一次读完，要观察取出但未完成的数量。明显多余的机制由作者直接删；需要跨模块取舍时才单独交给 `simplify`。失败带复现输入回到负责人，修后重跑受影响路径。重要疑点或明确要求的评审交给新上下文 `review`，给原始约束、路径、实际输出，不附上作者的解释。报告了具体反例才改，改后复测，中断恢复后先查当前文件和在跑任务，不复用已失效的结论。任务满足就停。
 
 ## 安装边界
 
@@ -42,7 +42,7 @@ Claude 通过原生 Skill 工具读取 develop；Codex 和 Grok 使用根规则�
 
 - 固定参数在前、用户参数原样在后；`exec` 保留进程、信号与退出码。Claude 入口只读取 `--` 前的 `--model NAME` 或 `--model=NAME`，用 `CLAUDE_CODE_SUBAGENT_MODEL` 和 `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` 让子代理跟随本次选择。
 - Claude 入口用 `CLAUDE_CODE_AUTO_COMPACT_WINDOW=800000` 覆盖按模型保存的窗口，不改用户设置。Codex 开发 profile 的 `model_auto_compact_token_limit` 同为 800000。两端都不改模型本身的上下文上限。
-- Codex profile 由根规则和角色注册生成，角色 `config_file` 用绝对路径；`model_instructions_file` 指向开发配置的 `instructions.md`。升级保留已有顶层 `model`、`model_reasoning_effort` 和各项目的 `trust_level`。
+- Codex profile 由根规则和角色注册生成，角色 `config_file` 用绝对路径；`model_instructions_file` 指向开发配置的 `instructions.md`。升级保留已有顶层 `model`、`model_reasoning_effort`、`tui.sidebar_width_percent` 和各项目的 `trust_level`。
 - Codex/Grok 沿用普通配置根、认证与历史，不复制或链接凭证；所选端的 `CODEX_HOME`/`GROK_HOME` 若不指向目标 HOME 的标准目录，发布前报错。
 - Claude 在 `~/.claude-dev/settings.json` 合并开发偏好，保留其他键及环境变量。`claudeMdExcludes` 排除安装进程 HOME 下的默认 `.claude` 指令，拒绝含反斜杠的 HOME。[后台会话](https://code.claude.com/docs/en/settings-reference#skipdangerousmodepermissionprompt)只认用户级或托管设置里的 `skipDangerousModePermissionPrompt`，不能仅用 `--settings`。
 - Claude 的[非必要流量开关](https://code.claude.com/docs/en/data-usage#telemetry-services)不控制用户配置的 OpenTelemetry 和官方插件市场自动注册。Codex 的 [`analytics.enabled`](https://learn.chatgpt.com/docs/config-file/config-reference) 不控制显式配置的 OTLP 导出。开发配置分别关闭这些独立通道，不改普通入口。
