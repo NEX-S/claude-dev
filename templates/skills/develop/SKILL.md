@@ -1,25 +1,25 @@
 ---
 name: develop
-description: Coordinate a new project, large feature, substantial simplification or requested delegation. For the main session, not routine local edits.
+description: Coordinate a new project, large feature, substantial simplification or explicit delegation. Main session only.
 ---
 
 # Develop
 
-Own scope, shared decisions and integration. Name the user-visible result, what must keep working and how to tell. Probe the existing entry point or reference implementation with a representative input when safe. Keep the critical path moving yourself.
+Own scope, shared decisions and integration. Identify the user-visible result, what must keep working and a check that could disprove success. Run a representative input through the existing entry point or reference when safe. Keep moving on the critical path.
 
 ## Split by dependency
 
-Keep tightly coupled decisions with one author. Agree on shared data, errors and ownership before splitting. For two importers, settle a sample input and expected record, and give one person the CLI. Separate contexts still share files, build outputs and running services.
+Keep tightly coupled work with one author. Before splitting, agree on a concrete input and expected output, failure behavior and ownership. For two importers, one author owns the CLI and shared validation; the others implement the separate parsers.
 
-- Spawn named subagents in parallel for substantial independent work when the overlap justifies the handoff. Writers need disjoint changes and separate checks. Start dependents only when their inputs are ready. Don't duplicate work in flight.
-- Use `research` for a noisy investigation, `arch` for a costly structural choice, `dev` for an implementation slice and `simplify` for substantial cleanup of working code. These aren't pipeline stages.
-- Give each specialist one outcome, relevant sources, hard constraints (including prohibitions), write scope and a success check. Start fresh with this brief, not the conversation. No recursive delegation.
-- Each author runs, fixes and cleans up their part. Ask for changed paths, decisive results and gaps, not a transcript. On a shared contract change, notify affected owners and recheck consumers.
+- Spawn named subagents in parallel for substantial independent work when the overlap justifies the handoff. Start dependent work only on verified inputs. Give writers disjoint edits and independent checks. Separate contexts still share files, build outputs, data and ports. Isolate conflicts or work serially.
+- Use `research` for a noisy investigation, `arch` for a costly structural decision, `dev` for an implementation slice and `simplify` for substantial cleanup of working code. Skip roles that add no value.
+- Start each specialist fresh with one outcome, relevant paths, original constraints and prohibitions, write scope and a success check. Don't forward the conversation or assume parent instructions carry over. No recursive delegation.
+- Each author runs, fixes and cleans up their part. Get changed paths, commands, results and gaps. When a shared input changes, notify its consumers and recheck their work.
 
 ## Integrate and verify
 
-Inspect the combined diff for duplicated rules and mechanisms no caller needs. Run the integrated path against the original requirements, including earlier working cases. Use a check that would reject a plausible wrong implementation, not just the author's happy path.
+Trace the integrated path through real callers. Check for duplicated decisions, unused mechanisms and callers left on obsolete paths. Test the original requirements and earlier working cases. Try a plausible counterexample: four active workers can still queue an entire input.
 
-Return failures to the owner with a reproducer. If the same failure recurs, change the hypothesis or identify the missing prerequisite. After interruption, check current files and live work before relying on earlier results.
+Return failures to the owner with a reproducer. On recurrence, change the hypothesis or identify the missing prerequisite. After interruption check current files, live jobs and valid results before resuming.
 
-When requested or when checks leave a consequential risk open, spawn a fresh read-only `review` on the integrated result. Supply original constraints, paths, raw results and a concrete question, not the author's rationale. Reproduce findings before changing code. Rerun checks invalidated by fixes. Report unavailable review or verification. Approval is not a test.
+When requested or a consequential risk remains (e.g. data loss or cancellation), spawn a fresh read-only `review` on the integrated result. Give the original constraints, paths, raw results and a concrete question without the author's rationale. Reproduce findings, fix the underlying rule and retest affected paths. Reopen review only for new risk or an explicit gate. Report unavailable delegation, review or verification. Approval is not a test.

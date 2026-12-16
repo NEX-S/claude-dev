@@ -35,7 +35,7 @@ class TemplateContractTests(unittest.TestCase):
 
     def test_profile_contains_only_current_components(self):
         self.assertEqual({path.name for path in TEMPLATES.iterdir()},
-                         {"CLAUDE.md", "agents", "skills", "codex", "grok"})
+                         {"CLAUDE.md", "agents", "skills", "codex", "grok", "agy"})
         self.assertTrue((TEMPLATES / "CLAUDE.md").read_text().strip())
         self.assertEqual({path.name for path in (TEMPLATES / "agents").iterdir()},
                          {f"{role}.md" for role in ROLE_TOOLS})
@@ -56,7 +56,7 @@ class TemplateContractTests(unittest.TestCase):
         metadata = self.frontmatter(TEMPLATES / "skills/develop/SKILL.md", {"name", "description"})
         self.assertEqual(metadata["name"], "develop")
 
-    def test_only_writing_roles_embed_code_rules_outside_claude(self):
+    def test_role_bodies_match_and_only_codex_grok_writers_embed_code(self):
         code = re.search(r"^## Code\n.*?(?=^## )", (TEMPLATES / "CLAUDE.md").read_text(), re.S | re.M)[0].rstrip()
         for role in ROLE_TOOLS:
             with self.subTest(role=role):
@@ -69,6 +69,16 @@ class TemplateContractTests(unittest.TestCase):
                 expected = f"{body}\n\n{code}" if role in ("dev", "simplify") else body
                 self.assertEqual(codex["developer_instructions"], expected + "\n")
                 self.assertEqual(grok[2].lstrip("\n"), expected + "\n")
+                path = TEMPLATES / "agy/agents" / f"{role}.md"
+                fields = {"name": role, "description": claude["description"], "mainAgent": "false", "subagent": "true"}
+                if role in ("dev", "simplify"):
+                    fields["commandExecutionPolicy"] = "eager"
+                    fields["tools"] = "[read_file, write_file, edit_file, run_command, manage_task, search_web, send_message]"
+                else:
+                    fields["inheritMcp"] = "false"
+                    fields["tools"] = "[read_file, send_message]" if role == "review" else "[read_file, search_web, send_message]"
+                self.assertEqual(self.frontmatter(path, set(fields)), fields)
+                self.assertEqual(path.read_text().split("---\n", 2)[2].strip(), body)
 
     def test_relative_markdown_links_resolve_inside_templates(self):
         for path in TEMPLATES.rglob("*.md"):

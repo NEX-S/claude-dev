@@ -7,6 +7,7 @@ import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 
 const ROOT = dirname(import.meta.dir);
+const CLIENTS = ["claude", "codex", "grok", "agy"];
 type Resource = { mode: number; data: Buffer | Map<string, Resource> };
 
 function readResource(path: string): Resource {
@@ -98,11 +99,11 @@ function tomlString(value: string): string {
 }
 
 async function install(home: string, target: string, cleanLegacy: boolean, dryRun: boolean) {
-  const targets = target === "all" ? ["claude", "codex", "grok"] : [target];
+  const targets = target === "all" ? CLIENTS : [target];
   // An absent resource means move the old path into the backup without replacing it.
   const artifacts = new Map<string, Resource | undefined>();
   for (const client of targets) {
-    if (client !== "claude") {
+    if (client === "codex" || client === "grok") {
       const variable = client === "codex" ? "CODEX_HOME" : "GROK_HOME";
       const configured = process.env[variable];
       const expected = join(home, `.${client}`);
@@ -113,6 +114,7 @@ async function install(home: string, target: string, cleanLegacy: boolean, dryRu
     const templates = join(ROOT, "templates", client === "claude" ? "" : client);
     if (!fs.lstatSync(templates).isDirectory()) throw new Error(`source must be a directory: ${templates}`);
     const profile = join(home, `.${client}-dev`);
+    const extensions = client === "agy" ? join(profile, ".agents") : profile;
     const names = client === "claude" ? ["CLAUDE.md", "agents", "skills"]
       : client === "codex" ? ["AGENTS.md", "instructions.md", "config.toml", "agents", "skills"] : ["AGENTS.md", "agents", "skills"];
     for (const name of names) {
@@ -121,9 +123,10 @@ async function install(home: string, target: string, cleanLegacy: boolean, dryRu
       const resource = readResource(source);
       if (Buffer.isBuffer(resource.data) !== name.includes(".")) throw new Error(`unexpected source type: ${source}`);
       if (name === "AGENTS.md") {
-        resource.data = Buffer.from(resource.data.toString().replaceAll("skills/develop/SKILL.md", `<${join(profile, "skills/develop/SKILL.md")}>`));
-      }
-      if (client === "codex" && name === "config.toml") {
+        const skill = join(extensions, "skills/develop/SKILL.md");
+        resource.data = Buffer.from(resource.data.toString().replaceAll("skills/develop/SKILL.md", () => `<${skill}>`));
+        artifacts.set(join(profile, name), resource);
+      } else if (client === "codex" && name === "config.toml") {
         const destination = join(home, ".codex/dev.config.toml");
         const existing = readConfiguration(destination, "TOML")?.value;
         let choices = "";
@@ -166,7 +169,7 @@ async function install(home: string, target: string, cleanLegacy: boolean, dryRu
           if (!Buffer.isBuffer(agent.data)) throw new Error(`expected an agent file: ${join(source, child)}`);
           artifacts.set(join(home, ".grok/agents", child), agent);
         }
-      } else artifacts.set(join(profile, name), resource);
+      } else artifacts.set(join(extensions, name), resource);
     }
     const wrapper = client === "claude"
       ? `#!/bin/sh
@@ -189,6 +192,10 @@ fi
 exec claude --permission-mode bypassPermissions --settings '{"sandbox":{"enabled":false}}' "$@"
 `
       : client === "codex" ? '#!/bin/sh\nexec codex --profile dev --dangerously-bypass-approvals-and-sandbox "$@"\n'
+      : client === "agy" ? `#!/bin/sh
+exec agy --add-dir '${profile.replaceAll("'", "'\"'\"'")}' --dangerously-skip-permissions --sandbox=false \\
+  --settings '{"agentMode":"accept-edits","toolPermission":"always-proceed","enableTerminalSandbox":false,"allowNonWorkspaceAccess":true,"artifactReviewPolicy":"always-proceed"}' "$@"
+`
       : `#!/bin/sh\nset -eu\nrules=$(cat '${join(profile, "AGENTS.md").replaceAll("'", "'\"'\"'")}')\nexec grok --rules "$rules" --permission-mode bypassPermissions --sandbox off "$@"\n`;
     artifacts.set(join(home, `.local/bin/${client}-dev`), {
       mode: 0o755, data: Buffer.from(wrapper),
@@ -406,13 +413,20 @@ exec claude --permission-mode bypassPermissions --settings '{"sandbox":{"enabled
   if (!changed.length) console.log("No managed files changed.");
 }
 
-const usage = "Usage: install.sh [--target claude|codex|grok|all] [--home DIR] [--clean-legacy] [--dry-run]\nInstall native development profiles.\n\n  --target NAME   profile to install (default: claude)\n  --home DIR      target runtime HOME (does not change process HOME)\n  --clean-legacy  back up and remove old user extensions; requires --target all\n  --dry-run       validate and show planned changes without publishing them\n  -h, --help      show this help";
+const usage = `Usage: install.sh [--target ${CLIENTS.join("|")}|all] [--home DIR] [--clean-legacy] [--dry-run]
+Install native development profiles.
+
+  --target NAME   profile to install (default: claude)
+  --home DIR      target runtime HOME (does not change process HOME)
+  --clean-legacy  back up and remove old user extensions; requires --target all
+  --dry-run       validate and show planned changes without publishing them
+  -h, --help      show this help`;
 let options;
 try {
   options = parseArgs({ options: { home: { type: "string", default: homedir() }, target: { type: "string", default: "claude" },
     "clean-legacy": { type: "boolean" }, "dry-run": { type: "boolean" },
     help: { type: "boolean", short: "h" } } }).values;
-  if (!["claude", "codex", "grok", "all"].includes(options.target!)) throw new Error("--target must be claude, codex, grok, or all");
+  if (options.target !== "all" && !CLIENTS.includes(options.target!)) throw new Error(`--target must be ${CLIENTS.join(", ")}, or all`);
   if (options["clean-legacy"] && options.target !== "all") throw new Error("--clean-legacy requires --target all");
 } catch (error) {
   console.error(`${usage}\ninstall: ${(error as Error).message}`);

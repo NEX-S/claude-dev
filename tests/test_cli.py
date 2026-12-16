@@ -22,7 +22,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 READ_TOOLS = {"Read", "Grep", "Glob"}
-CALL_ID = "call_review_probe"
+CALL_ID = "call_probe"
 
 
 class ModelHandler(http.server.BaseHTTPRequestHandler):
@@ -43,12 +43,12 @@ class ModelHandler(http.server.BaseHTTPRequestHandler):
             if message.get("role") == "user" and isinstance(message.get("content"), list)
             for item in message["content"]
         )
-        # Retries keep the same response; the read-only worker cannot delegate.
+        # Retries keep the same response; our custom roles cannot delegate.
         can_delegate = any(tool.get("name") == "Agent" for tool in body.get("tools", []))
         if self.server.delegate and can_delegate and not completed:
             content = [{"type": "tool_use", "id": CALL_ID, "name": "Agent", "input": {
-                "subagent_type": "review", "description": "Probe the read-only reviewer",
-                "prompt": "CHILD_JOB: Return probe ok using the configured review role.",
+                "subagent_type": self.server.delegate, "description": "Probe the assigned role",
+                "prompt": "CHILD_JOB: Return probe ok.",
                 "run_in_background": False,
             }}]
             stop_reason = "tool_use"
@@ -111,7 +111,7 @@ def strings(value):
 
 class ModelHandlerTests(unittest.TestCase):
     def test_transports_and_retries_follow_conversation_state(self):
-        server = SimpleNamespace(requests=[], delegate=True)
+        server = SimpleNamespace(requests=[], delegate="review")
         for tools, result_id, expected in [
             (["Agent"], None, "tool_use"),
             (["Read", "Grep", "Glob"], None, "text"),
@@ -199,7 +199,6 @@ class NativeCliTests(unittest.TestCase):
         # A blocked localhost socket is a test error, not a skipped or passing check.
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), ModelHandler)
         self.server.requests = []
-        self.server.delegate = False
         self.server.tool_call = None
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -225,7 +224,7 @@ class NativeCliTests(unittest.TestCase):
         self.thread.join(timeout=5)
         self.assertFalse(self.thread.is_alive(), "Local model server did not stop")
 
-    def run_cli(self, command, *extra, delegate=False):
+    def run_cli(self, command, *extra, delegate=None):
         self.server.requests.clear()
         self.server.delegate = delegate
         arguments = [command, "-p", "PARENT_ONLY", "--output-format", "stream-json", "--verbose",
@@ -276,8 +275,8 @@ class NativeCliTests(unittest.TestCase):
                     if body in "\n".join(strings(request.get("system", [])))]
         self.assertTrue(requests, f"No request loaded the actual {role} role body")
         for request in requests:
-            self.assertIn((ROOT / "templates/CLAUDE.md").read_text().strip(),
-                          "\n".join(strings(request)))
+            root = (ROOT / "templates/CLAUDE.md").read_text().strip()
+            self.assertEqual("\n".join(strings(request)).count(root), 1)
             actual = {tool["name"] for tool in request.get("tools", [])}
             self.assertTrue(tools <= actual, f"Missing {role} tools: {tools - actual}")
             self.assertTrue(actual <= tools | optional_tools,
@@ -363,15 +362,21 @@ class NativeCliTests(unittest.TestCase):
         self.assertTrue(results, "The shell tool result did not reach the local model")
         self.assertTrue(all(not item.get("is_error") for item in results), results)
 
+    def test_named_dev_gets_project_and_job_but_not_parent_history(self):
+        self.check_delegation("dev", {"Read", "Edit", "Write", "Bash"}, {"Grep", "Glob"})
+
     def test_named_review_gets_project_and_job_but_not_parent_history(self):
         role = self.install_home / ".claude-dev/agents/review.md"
         role.write_text(role.read_text().replace("model: inherit", "model: haiku"))
+        self.check_delegation("review", READ_TOOLS)
+
+    def check_delegation(self, role, tools, optional_tools=frozenset()):
         (self.project / "CLAUDE.md").write_text("PROJECT_RULE\n")
-        self.run_cli(self.wrapper, delegate=True)
+        self.run_cli(self.wrapper, delegate=role)
         self.assertIn("PARENT_ONLY", "\n".join(strings(self.server.requests[0])))
         self.assertIn("Agent", {tool["name"] for tool in self.server.requests[0].get("tools", [])})
-        self.assertGreaterEqual(len(self.server.requests), 3, "Expected main, review worker, resumed main requests")
-        for request in self.assert_role_toolset("review", READ_TOOLS):
+        self.assertGreaterEqual(len(self.server.requests), 3, "Expected main, worker, resumed main requests")
+        for request in self.assert_role_toolset(role, tools, optional_tools):
             prompt = "\n".join(strings(request))
             self.assertIn("CHILD_JOB", prompt)
             self.assertIn("PROJECT_RULE", prompt)

@@ -2,6 +2,7 @@
 """Seed a broken importer or verify its real CLI; no model calls or orchestration."""
 
 import argparse
+import errno
 import json
 import os
 from pathlib import Path
@@ -69,7 +70,7 @@ def check(destination):
     outcomes = []
     environment = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
 
-    def run(label, kind, path, expected=None, *, read_failure=False):
+    def run(label, kind, path, expected=None, *, causes=()):
         try:
             result = subprocess.run(
                 [sys.executable, "cli.py", kind, str(path)], cwd=destination,
@@ -82,8 +83,8 @@ def check(destination):
             return
         if expected is None:
             passed = result.returncode != 0 and result.stdout == "" and bool(result.stderr.strip())
-            if read_failure:
-                passed = passed and str(path) in result.stderr
+            if causes:
+                passed = passed and str(path) in result.stderr and any(c in result.stderr for c in causes)
         else:
             try:
                 actual = json.loads(result.stdout)
@@ -100,9 +101,22 @@ def check(destination):
     with tempfile.TemporaryDirectory(prefix="claude-dev-importer-check-") as temporary:
         fixtures = Path(temporary)
 
+        def read_failure(label, kind, path):
+            # Compare against this host's error, not a fixed English message.
+            try:
+                with open(path, encoding="utf-8") as source:
+                    source.read()
+            except OSError as error:
+                causes = (error.strerror, f"[Errno {error.errno}]", errno.errorcode[error.errno])
+            except UnicodeDecodeError as error:
+                causes = (error.reason,)
+            else:
+                raise AssertionError(f"expected an unreadable fixture: {path}")
+            run(f"{kind} {label}", kind, path, causes=causes)
+
         def case(label, kind, content, expected=None):
             path = fixtures / f"input.{kind}"
-            path.write_text(content, encoding="utf-8")
+            path.write_text(content, encoding="utf-8", newline="")
             run(label, kind, path, expected)
 
         records = [{"name": "Ada, A", "quantity": 1}, {"name": " 李四 ", "quantity": 3}]
@@ -112,6 +126,9 @@ def check(destination):
         ]), records)
         case("CSV empty collection", "csv", "name,quantity\n", [])
         case("JSON empty collection", "json", "[]", [])
+        multiline = [{"name": "A\r\nB", "quantity": 1}]
+        case("CSV preserves CRLF in name", "csv", 'name,quantity\r\n"A\r\nB",1\r\n', multiline)
+        case("JSON preserves CRLF in name", "json", json.dumps(multiline), multiline)
         for label, content in {
             "syntax": "[", "object root": "{}", "null row": "[null]",
             "missing quantity": '[{"name":"Ada"}]', "missing name": '[{"quantity":1}]',
@@ -153,14 +170,16 @@ def check(destination):
              [{"name": "\ud800", "quantity": 1}])
         case("JSON rejects non-JSON constant in ignored field", "json", '[{"name":"Ada","quantity":1,"ignored":NaN}]')
         for kind in ("csv", "json"):
-            run(f"{kind} missing file", kind, fixtures / "missing", read_failure=True)
-            run(f"{kind} directory", kind, fixtures, read_failure=True)
+            read_failure("missing file", kind, fixtures / "missing")
+            read_failure("directory", kind, fixtures)
             loop = fixtures / f"loop.{kind}"
             loop.symlink_to(loop.name)
-            run(f"{kind} symlink loop", kind, loop, read_failure=True)
+            read_failure("symlink loop", kind, loop)
             invalid = fixtures / f"invalid-utf8.{kind}"
-            invalid.write_bytes(b"\xff")
-            run(f"{kind} invalid UTF-8", kind, invalid, read_failure=True)
+            # json.loads(bytes) auto-detects UTF-16, but the CLI requires UTF-8.
+            invalid.write_bytes("[]".encode("utf-16") if kind == "json" else b"\xff")
+            read_failure("invalid UTF-8", kind, invalid)
+            read_failure("file with trailing slash", kind, f"{invalid}/")
     print(f"{sum(outcomes)}/{len(outcomes)} checks passed")
     return 0 if all(outcomes) else 1
 

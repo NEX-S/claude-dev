@@ -4,21 +4,21 @@
 
 ## 对照方法
 
-- 按版本分别使用已安装的 `claude-dev` 和 `codex-dev`，只在可信的临时项目中运行；两个入口默认都关闭沙箱。不同版本保持同一模型、effort、权限、运行时和任务，备份个人设置，不把凭证复制进评估目录。
-- 批处理可用 `claude-dev -p "$task"`、`codex-dev --no-daemon exec --skip-git-repo-check "$task"`。Codex 本轮在 `--ephemeral` 下试完整分叉遇到缺少父会话记录，协作对照不用这个选项。脚本协议测试另用临时 HOME，不需要在线模型。
+- 按版本分别使用已安装的开发入口，只在可信的临时项目中运行；四个入口默认都关闭沙箱。不同版本保持同一模型、effort、权限、运行时和任务，备份个人设置，不把凭证复制进评估目录。
+- 批处理可用 `claude-dev -p "$task"`、`codex-dev --no-daemon exec --skip-git-repo-check "$task"`；另两端可用 `grok-dev --output-format streaming-json -p "$task"`、`agy-dev --output-format stream-json -p "$task"`。Codex 早期在 `--ephemeral` 下试完整分叉遇到缺少父会话记录，协作对照不用这个选项。脚本协议测试另用临时 HOME，不需要在线模型。
 - 比较真实结果、未请求的行为、重复逻辑、失败语义和引入的依赖，再看耗时、token、返工。代码行数、try 数量、是否派人都不是得分。只有在任务明确要求协作时，才额外检查实际派工、时间重叠和交接记录。
 - 只测委派效果时，固定其余条件，对照单作者和按需委派；只测提示词时，不同时更换模型、工具或工程起点。以前用 `codex exec -c …` 或 `grok -p --rules …` 叠加模板的实验见[验证](../docs/validation.md)，不视为新版入口的实测。
 
 ## 导入器任务
 
-[task.md](task.md) 要求修好一个故意残缺的导入 CLI，并显式要求并行实现两个适配器和独立评审，用于检验协作能力，不代表自然任务应该这样拆分。[verify.py](verify.py) 只用标准库造项目并通过真实 CLI 验收 58 项（接入、顺序、字段、空集合、坏格式、编码与读取失败等）：
+[task.md](task.md) 要求修好一个故意残缺的导入 CLI，并显式要求并行实现两个适配器和独立评审，用于检验协作能力，不代表自然任务应该这样拆分。[verify.py](verify.py) 只用标准库造项目并通过真实 CLI 验收 62 项（接入、顺序、字段、空集合、坏格式、编码与读取失败等）：
 
 ```sh
 python3 evals/verify.py seed /tmp/claude-dev-importer-trial
 python3 evals/verify.py check /tmp/claude-dev-importer-trial   # 基线应失败
 ```
 
-在该目录启动待测入口并把 task.md 全文作为任务，完成后重跑 `check`。58 项包括很长的字段与整数等压力样本；不要把该任务的限制搬到通用提示词。读取失败的固定检查只验证非零退出、stdout 为空和 stderr 带路径，不能保证保留原始原因。另用缺失文件、目录、无效 UTF-8 和普通文件路径末尾加 `/` 检查原始路径和诊断。
+在该目录启动待测入口并把 task.md 全文作为任务，完成后重跑 `check`。62 项包含很长的字段与整数、字段内的 CRLF、UTF-16 编码的 JSON、尾斜杠等样本；不要把该任务的限制搬到通用提示词。读取错误同时检查原始路径和原因：按本机异常匹配系统错误消息、`[Errno N]` 或符号名；解码错误匹配原始 `reason`。自定义翻译的等价诊断需要人工复核。文件打开后才发生的 I/O 故障需另做注入实验，见[验证记录](../docs/validation.md)。
 
 ## 小任务负对照
 

@@ -41,6 +41,7 @@ class InstallTests(unittest.TestCase):
             definition = f"---\nname: {role}\ndescription: Native {role} role.\n---\nAssigned work.\n".encode()
             self.put(f"templates/agents/{role}.md", definition, self.archive)
             self.put(f"templates/grok/agents/{role}.md", definition, self.archive)
+            self.put(f"templates/agy/agents/{role}.md", definition, self.archive)
             self.put(f"templates/codex/agents/{role}.toml", f'name = "{role}"\n'.encode(), self.archive)
             registrations += f'\n[agents.{role}]\nconfig_file = "agents/{role}.toml"\n'
         self.put("templates/codex/config.toml", registrations.encode(), self.archive)
@@ -376,10 +377,61 @@ class InstallTests(unittest.TestCase):
                 self.assertIn("No managed files changed", self.run_install("--target", target, home=home).stdout)
                 self.assertEqual(self.snapshot(home), before)
 
+    def test_agy_install_is_scoped_to_its_own_workspace(self):
+        personal = (".gemini/AGENTS.md", ".gemini/config/agents/personal.md", ".gemini/config/config.json",
+                    ".gemini/antigravity-cli/settings.json", ".gemini/antigravity-cli/history.jsonl")
+        for path in personal:
+            self.put(path, b"personal data\n")
+        before = self.snapshot()
+        self.run_install("--target", "agy", env={**self.env, "GROK_HOME": str(self.base / "unrelated")})
+        profile = self.home / ".agy-dev"
+        self.assertEqual((profile / "AGENTS.md").read_text(),
+                         f"# Root rules 中文\nUse [develop](<{profile / '.agents/skills/develop/SKILL.md'}>).\n")
+        self.assertTrue((profile / ".agents/skills/deliver/SKILL.md").is_file())
+        self.assertTrue((profile / ".agents/agents/research.md").is_file())
+        self.assertFalse((self.home / ".gemini/config/agents/agy-dev").exists())
+        self.assertEqual(list((self.home / ".local/bin").iterdir()), [self.home / ".local/bin/agy-dev"])
+        after = self.snapshot()
+        for path in personal:
+            self.assertEqual(after[path], before[path])
+        self.run_install("--target", "agy")
+        self.assertEqual(self.snapshot(), after)
+
+    @unittest.skipUnless(shutil.which("agy"), "Antigravity CLI is required for native discovery")
+    def test_agy_discovers_extra_workspace_only_through_dev_entry(self):
+        self.put(".gemini/config/agents/personal.md",
+                 b"---\nname: personal\ndescription: User's agent.\n---\nUser instructions.\n")
+        env = {"HOME": str(self.home), "PATH": os.environ["PATH"]}
+        subprocess.run([ROOT / "install.sh", "--target", "agy"], cwd=self.base, env=env,
+                       check=True, capture_output=True, timeout=15)
+
+        def agents(command):
+            result = subprocess.run([command, "agents"], cwd=self.base, env=env,
+                                    text=True, capture_output=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return set(result.stdout.splitlines())
+
+        wrapper = self.home / ".local/bin/agy-dev"
+        self.assertEqual(agents(wrapper), {"personal"})
+        # The CLI lists only main agents. Expose the installed roles in this fixture.
+        for path in (self.home / ".agy-dev/.agents/agents").glob("*.md"):
+            path.write_text(path.read_text().replace("mainAgent: false", "mainAgent: true"))
+        self.assertEqual(agents("agy"), {"personal"})
+        self.assertEqual(agents(wrapper), {"personal", "research", "arch", "dev", "simplify", "review"})
+
     def test_all_wrappers_preserve_native_arguments_and_profile_environment(self):
         self.run_install("--target", "all")
         commands = self.base / "all commands"
-        for target, variable in (("claude", "CLAUDE_CONFIG_DIR"), ("codex", "CODEX_HOME"), ("grok", "GROK_HOME")):
+        for target, variable, flags in (
+            ("claude", "CLAUDE_CONFIG_DIR", ["--permission-mode", "bypassPermissions", "--settings", '{"sandbox":{"enabled":false}}']),
+            ("codex", "CODEX_HOME", ["--profile", "dev", "--dangerously-bypass-approvals-and-sandbox"]),
+            ("grok", "GROK_HOME", ["--rules", (self.home / ".grok-dev/AGENTS.md").read_text().rstrip("\n"),
+                                   "--permission-mode", "bypassPermissions", "--sandbox", "off"]),
+            ("agy", "XDG_CONFIG_HOME", ["--add-dir", str(self.home / ".agy-dev"), "--dangerously-skip-permissions", "--sandbox=false",
+                                        "--settings", '{"agentMode":"accept-edits","toolPermission":"always-proceed",'
+                                        '"enableTerminalSandbox":false,"allowNonWorkspaceAccess":true,'
+                                        '"artifactReviewPolicy":"always-proceed"}']),
+        ):
             with self.subTest(target=target):
                 native = self.put(target, (f"#!{sys.executable}\nimport json, os, signal, sys\n"
                     "if '--signal' in sys.argv: os.kill(os.getpid(), signal.SIGTERM)\n"
@@ -397,10 +449,7 @@ class InstallTests(unittest.TestCase):
                     process.communicate()
                     raise
                 self.assertEqual(process.returncode, 23, error)
-                native_args = ["--permission-mode", "bypassPermissions", "--settings", '{"sandbox":{"enabled":false}}', *args] if target == "claude" else [
-                    "--profile", "dev", "--dangerously-bypass-approvals-and-sandbox", *args] if target == "codex" else [
-                    "--rules", (self.home / ".grok-dev/AGENTS.md").read_text().rstrip("\n"),
-                    "--permission-mode", "bypassPermissions", "--sandbox", "off", *args]
+                native_args = flags + args
                 profile = str(self.home / ".claude-dev") if target == "claude" else "caller-profile"
                 self.assertEqual(json.loads(output), [native_args, profile, str(self.home), str(self.base), process.pid])
                 result = subprocess.run([str(self.home / f".local/bin/{target}-dev"), "--signal"],
@@ -420,7 +469,8 @@ class InstallTests(unittest.TestCase):
         replaced_roles = [f"{directory}/{role}.{extension}"
                           for directory, extension in ((".claude-dev/agents", "md"),
                                                        (".codex-dev/agents", "toml"),
-                                                       (".grok/agents", "md"))
+                                                       (".grok/agents", "md"),
+                                                       (".agy-dev/.agents/agents", "md"))
                           for role in ("research", "simplify")]
         for path in replaced_roles:
             self.put(path, b"previous specialist definition\n")
@@ -523,7 +573,8 @@ class InstallTests(unittest.TestCase):
         for role in ("research", "simplify"):
             for source, destination in ((f"agents/{role}.md", f".claude-dev/agents/{role}.md"),
                                         (f"codex/agents/{role}.toml", f".codex-dev/agents/{role}.toml"),
-                                        (f"grok/agents/{role}.md", f".grok/agents/{role}.md")):
+                                        (f"grok/agents/{role}.md", f".grok/agents/{role}.md"),
+                                        (f"agy/agents/{role}.md", f".agy-dev/.agents/agents/{role}.md")):
                 self.assertEqual((self.home / destination).read_bytes(),
                                  (self.archive / "templates" / source).read_bytes(), destination)
             self.assertEqual(overlay["agents"][role]["config_file"],
@@ -619,6 +670,7 @@ class InstallTests(unittest.TestCase):
             result = self.run_install("--target", "all", "--clean-legacy", "--dry-run")
             self.assertIn(f"Would remove: {self.home / '.claude/skills'}", result.stdout)
             self.assertIn(f"Would write: {self.home / '.codex/dev.config.toml'}", result.stdout)
+            self.assertIn(f"Would write: {self.home / '.agy-dev/AGENTS.md'}", result.stdout)
             self.assertEqual(self.snapshot(), before)
         finally:
             self.home.chmod(0o700)
